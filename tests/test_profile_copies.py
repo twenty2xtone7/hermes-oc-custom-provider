@@ -18,13 +18,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SIBLINGS = ("oc_binary", "oc_catalog", "oc_translate", "oc_runtime", "oc_watchdog",
-            "oc_affinity", "hermes_oc_client")
+            "oc_affinity", "hermes_oc_client", "oc_custom")
 
 SCRIPT = r'''
-import os, sys
+import json, os, sys
 from pathlib import Path
 import providers
 from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+from hermes_cli.plugins_state import save_plugin_setting
 
 SIBLINGS = %r
 seen = {}
@@ -42,12 +43,22 @@ for label, home in (("a", os.environ["HOME_A"]), ("b", os.environ["HOME_B"])):
         client = profile.create_client()  # constructor only: no runtime, no traffic
         client_file = Path(sys.modules[type(client).__module__].__file__).resolve()
         assert client_file.parent == root, (label, client_file)
+        custom_source = Path(home) / "custom.json"
+        custom_source.write_text(json.dumps({"providers": {label: {"models": {"coder": {}}}}}))
+        save_plugin_setting("oc-free-provider", ("custom_config_path",), str(custom_source))
+        custom_profile = providers.get_provider_profile("opencode-custom")
+        assert custom_profile is not None, f"{label}: custom provider not discovered"
+        custom_client = custom_profile.create_client()
+        assert custom_client.custom_config.model_ids == {f"{label}/coder"}
+        custom_file = Path(sys.modules[type(custom_client).__module__].__file__).resolve()
+        assert custom_file.parent == root, (label, custom_file)
         for name in SIBLINGS:
             module = sys.modules.get(f"{package.__name__}.{name}")
             assert module is not None, f"{label}: {name} not loaded under its package"
             assert Path(module.__file__).resolve().parent == root, (label, name, module.__file__)
             assert module.COPY_MARKER == label, (label, name, module.COPY_MARKER)
         client.close()
+        custom_client.close()
         seen[label] = (package.__name__, str(root))
     finally:
         reset_hermes_home_override(token)

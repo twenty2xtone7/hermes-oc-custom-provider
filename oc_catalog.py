@@ -11,7 +11,7 @@ SUPPORTED_PACKAGE = "@opencode/ai/providers/openai-compatible"
 
 
 class CatalogError(ValueError):
-    """A model cannot safely be selected by this free-only provider."""
+    """A model cannot be selected under the requested profile's policy."""
 
 
 def _free(cost) -> bool:
@@ -82,3 +82,23 @@ def select_model(records: list[dict], model: str) -> dict:
             raise CatalogError(row["unsupported_reason"])
         return row
     raise CatalogError(f"model {model!r} is absent from the native OpenCode free catalog")
+
+
+def custom_model_ids(records: list[dict], allowed: set[str] | frozenset[str]) -> list[str]:
+    return [row["qualified_id"] for row in describe_models(records)
+            if row["qualified_id"] in allowed and row.get("enabled") is True]
+
+
+def select_custom_model(records: list[dict], model: str,
+                        allowed: set[str] | frozenset[str]) -> dict:
+    if not isinstance(model, str) or not model or model != model.strip() or "/" not in model:
+        raise CatalogError("custom models require an exact provider/model ID")
+    if model not in allowed:
+        raise CatalogError(f"custom model {model!r} is not declared in custom_config_path")
+    for row in describe_models(records):
+        if row["qualified_id"] != model:
+            continue
+        if not row["supported"]:
+            raise CatalogError(row["unsupported_reason"])
+        return row
+    raise CatalogError(f"custom model {model!r} is absent from the live native catalog")

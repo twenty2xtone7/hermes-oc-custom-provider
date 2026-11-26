@@ -4,10 +4,10 @@ kind: model-provider
 version: 4.3.0
 requires_hermes: ">=0.23.1"
 description: Official OpenCode runtime plus companion with Hermes-controlled tool effects
-homepage: https://github.com/anpicasso/hermes-oc-free-provider
+homepage: https://github.com/twenty2xtone7/hermes-oc-custom-provider
 author: Angello Picasso
 license: MIT
-tags: [opencode, inference, model-provider, free-models]
+tags: [opencode, inference, model-provider, free-models, custom-models]
 config_schema:
   binary_path:
     type: str
@@ -15,3 +15,19 @@ config_schema:
     description: >-
       Absolute path to an official `opencode` >= 2.3.0 executable. Only needed
       when no usable `opencode` is on the Hermes process PATH.
+  custom_config_path:
+    type: str
+    label: Custom OpenCode configuration
+    description: >-
+      Absolute path to an OpenCode V2 JSON/JSONC file. Only its providers map is
+      imported by the opt-in opencode-custom profile. Explicitly declared models
+      may be paid; credentials come from provider settings, env names, or file
+      references in that file. The opencode-free profile never reads it.
+  custom_allow_eof_completion:
+    type: bool
+    label: Custom router EOF completion compatibility
+    description: >-
+      Default false. For opencode-custom only, normalize a missing SSE [DONE]
+      marker at clean EOF when a supported finish reason, valid token usage and
+      complete tool-call arguments are present. Errors and incomplete responses
+      remain refused. The opencode-free profile never enables this option.

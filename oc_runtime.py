@@ -442,6 +442,8 @@ class NativeRuntime:
         cleanup: bool = True,
         env: dict | None = None,
         binary_hints: Iterable[str] | None = None,
+        providers: dict | None = None,
+        allow_eof_completion: bool = False,
     ):
         self._binary_arg = binary
         self._binary_hints = tuple(hint for hint in (binary_hints or ()) if isinstance(hint, str) and hint)
@@ -453,13 +455,16 @@ class NativeRuntime:
         self._durable_root = bool(durable_root)
         # Test subclasses may set these before start; production keeps them
         # empty so no fixture provider or fixture option ever loads.
-        self.plugin_options: dict = {}
+        if allow_eof_completion and providers is None:
+            raise ControlRefused("EOF completion compatibility requires explicit custom providers")
+        self.plugin_options: dict = {"allowEofCompletion": True} if allow_eof_completion else {}
         self.config_overrides: dict = {}
         self.startup_timeout = float(startup_timeout)
         self.rpc_timeout = float(rpc_timeout)
         self.execute_deadline = float(execute_deadline)
         self.cleanup = cleanup
         self._env_overrides = dict(env or {})
+        self._providers = json.loads(json.dumps(providers)) if providers is not None else None
         self.binary: Path | None = None
         self.companion: Path | None = None
         self.root: Path | None = None
@@ -572,6 +577,8 @@ class NativeRuntime:
         }
         for key, value in self.config_overrides.items():
             config[key] = value
+        if self._providers is not None:
+            config["providers"] = self._providers
         capture = os.environ.get("OC_CAPTURE_URL")
         if capture:
             # Experiment capture: route the provider through a local logging proxy.

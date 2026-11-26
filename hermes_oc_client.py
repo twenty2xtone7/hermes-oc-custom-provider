@@ -437,6 +437,7 @@ class OpenCodeClient:
     HERMES_SKIP_TRANSPORT_WRAP = True
     HERMES_SKIP_ASYNC_WRAP = True
     supports_streaming = False
+    runtime_identity = PROVIDER_NAME
 
     def __init__(
         self,
@@ -475,6 +476,10 @@ class OpenCodeClient:
             profile_home = kwargs.get("profile_home") or _authoritative_profile_home()
             if isinstance(session_id, str) and session_id and profile_home:
                 self._owned_session_key = RuntimePool.key_for(str(profile_home), session_id)
+                if self.runtime_identity != PROVIDER_NAME:
+                    self._owned_session_key = RuntimePool.key_for_scope(
+                        str(profile_home), session_id, self.runtime_identity, model or ""
+                    )
         self._runtime = runtime
         self._owner: RuntimeOwner | None = runtime_owner
         self._active_owner: RuntimeOwner | None = None
@@ -825,7 +830,7 @@ class OpenCodeClient:
 
     def _acquire_owner(self, scope: dict, selected_model: str) -> RuntimeOwner:
         key = oc_affinity.scope_key(
-            scope["profile_home"], scope["lane"], PROVIDER_NAME, selected_model
+            scope["profile_home"], scope["lane"], self.runtime_identity, selected_model
         )
         root = oc_affinity.native_root(scope["profile_home"], key)
         oc_affinity.prune_once(

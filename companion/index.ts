@@ -88,6 +88,7 @@ type Outcome = {
   textChars: number
   bytes: number
   events: number
+  normalizedEof?: boolean
 }
 
 type ToolResult = { content: string; output?: unknown }
@@ -281,15 +282,18 @@ function rememberClosed(sessionID: string) {
 //
 // It reads only what is needed to decide whether the response is a complete,
 // well-formed completion. Text/tool-call bytes are counted, not retained. Each
-// chunk is forwarded before parsing so the stock driver sees unchanged bytes.
+// chunk is forwarded before parsing. Explicit custom-router compatibility may
+// append a terminal marker after clean EOF with complete terminal metadata.
 // ---------------------------------------------------------------------------
-function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) => void): ReadableStream<Uint8Array> {
+function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) => void,
+                    allowEofCompletion = false): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder()
   let buffer = ""
   let data: string[] = []
   let dataBytes = 0
   let halted = false
   let finished = false
+  let normalizedEof = false
   const state = {
     status: 200,
     bytes: 0,
@@ -318,29 +322,31 @@ function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) =
     return Number.isInteger(row.total_tokens) && (row.total_tokens as number) === (prompt as number) + (completion as number)
   }
 
+  const terminalError = (): string | undefined => {
+    const calls = Array.from(state.tools.values())
+    if (state.finish === undefined) return "stream ended without finish_reason"
+    if (!SUPPORTED_FINISH.has(state.finish)) return `unsupported finish_reason ${state.finish}`
+    if (!validUsage(state.usage)) return "stream ended without valid prompt/completion token usage"
+    if (state.finish === "tool_calls" && calls.length === 0) return "finish_reason tool_calls without tool call deltas"
+    for (const call of calls) {
+      if (!call.id || !call.name) return "tool call delta missing id or name"
+      try {
+        JSON.parse(call.args)
+      } catch {
+        return "tool call arguments are not valid JSON"
+      }
+    }
+    return undefined
+  }
+
   const finalize = (ok: boolean) => {
     if (finished) return
     finished = true
-    const calls = Array.from(state.tools.values())
     if (ok) {
       if (!state.done) fail("stream ended without [DONE]")
-      else if (state.finish === undefined) fail("stream ended without finish_reason")
-      else if (!SUPPORTED_FINISH.has(state.finish)) fail(`unsupported finish_reason ${state.finish}`)
-      else if (!validUsage(state.usage)) fail("stream ended without valid prompt/completion token usage")
-      else if (state.finish === "tool_calls" && calls.length === 0) fail("finish_reason tool_calls without tool call deltas")
-      else if (calls.length > 0) {
-        for (const call of calls) {
-          if (!call.id || !call.name) {
-            fail("tool call delta missing id or name")
-            break
-          }
-          try {
-            JSON.parse(call.args)
-          } catch {
-            fail("tool call arguments are not valid JSON")
-            break
-          }
-        }
+      else {
+        const error = terminalError()
+        if (error) fail(error)
       }
     }
     sink({
@@ -352,10 +358,11 @@ function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) =
       finish: state.finish,
       usage: state.usage,
       error: state.error,
-      calls: calls.length,
+      calls: state.tools.size,
       textChars: state.textChars,
       bytes: state.bytes,
       events: state.events,
+      ...(normalizedEof ? { normalizedEof: true } : {}),
     })
   }
 
@@ -445,7 +452,7 @@ function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) =
           return fail("SSE line exceeds parser bound")
         }
       },
-      flush() {
+      flush(controller: TransformStreamDefaultController) {
         buffer += decoder.decode()
         if (buffer.length > MAX_LINE_BYTES) {
           halted = true
@@ -457,6 +464,14 @@ function observeSse(body: ReadableStream<Uint8Array>, sink: (outcome: Outcome) =
           if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""))
         }
         event()
+        // Some custom routers end cleanly after finish + usage. Normalize only
+        // that explicit opt-in case; cancellation/errors never run this flush.
+        if (allowEofCompletion && !finished && !halted && !state.error &&
+            state.finish !== "length" && terminalError() === undefined) {
+          controller.enqueue(new TextEncoder().encode("\n\ndata: [DONE]\n\n"))
+          normalizedEof = true
+          state.done = true
+        }
         finalize(true)
       },
       cancel() {
@@ -764,7 +779,7 @@ export default Plugin.define({
           const bound = { ...outcome, generation, requestSeq: seq }
           session.outcome = bound
           emit(session, "completion", { ...bound })
-        })
+        }, ctx.options.allowEofCompletion === true)
         event.response = new Response(stream, {
           status: response.status,
           statusText: response.statusText,

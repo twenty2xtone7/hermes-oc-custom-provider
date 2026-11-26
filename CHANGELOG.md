@@ -31,6 +31,23 @@ Notable changes to `oc-free-provider`.
 
 ## Unreleased
 
+- **Custom router EOF compatibility.** The explicit
+  `custom_allow_eof_completion` setting normalizes a missing `[DONE]` only at
+  clean EOF after `stop`/`tool_calls`, valid usage, and complete tool arguments.
+  Strict defaults and `opencode-free` are unchanged. Custom catalog discovery
+  waits for configured providers to finish loading before initial selection.
+- **Opt-in custom OpenCode models.** The `opencode-custom` profile (`oc-custom`)
+  imports the `providers` map from the explicitly configured
+  `custom_config_path` JSON/JSONC file. Its picker uses qualified `provider/model`
+  IDs and permits paid or unpriced models only when explicitly declared and
+  enabled. The `opencode-free` policy is unchanged. Custom providers use the
+  existing Chat Completions SSE transport and production companion.
+- **Custom runtime isolation.** Environment/file credential references resolve
+  without copying OpenCode accounts, source plugins or the full process
+  environment. Resolved configuration fingerprints separate custom/free runtime
+  ownership and invalidate custom catalog entries after config changes. See
+  [`docs/custom-models.md`](docs/custom-models.md) for setup and limitations.
+
 - **Constrained native tool mappings.** Native `read`, `write`, `glob`, `grep`,
   `question` and `todowrite` map to Hermes `read_file`, `write_file`,
   `search_files`, `clarify` and `todo_list`. Each is advertised only while its

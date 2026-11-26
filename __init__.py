@@ -55,6 +55,19 @@ def _auth_handler(action, args):
 
 def _model_setup_flow(config, current_model, args):
     """``hermes model`` step: onboard the binary, then pick a free model."""
+    return _pick_profile_model(opencode_free, config, current_model, args)
+
+
+def _custom_model_setup_flow(config, current_model, args):
+    if _AS_PACKAGE:
+        from .oc_custom import load_config
+    else:
+        from oc_custom import load_config
+    load_config()
+    return _pick_profile_model(opencode_custom, config, current_model, args)
+
+
+def _pick_profile_model(profile, config, current_model, args):
     from hermes_cli.model_setup_flows import _pick_model_or_prompt, _plugin_flow_live_rows
     from hermes_cli.model_setup_flows_common import _finish_model
     from hermes_cli.models import merge_profile_catalog
@@ -63,22 +76,22 @@ def _model_setup_flow(config, current_model, args):
     saved = oc_binary.ensure()
     if saved is None:
         return None
-    opencode_free.invalidate_catalog_cache()
-    live, notes = _plugin_flow_live_rows(opencode_free, "", LOGICAL_BASE_URL)
-    model_list = merge_profile_catalog("opencode-free", opencode_free, live) or []
+    profile.invalidate_catalog_cache()
+    live, notes = _plugin_flow_live_rows(profile, "", LOGICAL_BASE_URL)
+    model_list = merge_profile_catalog(profile.name, profile, live) or []
     selected = _pick_model_or_prompt(
         model_list,
         "Model name: ",
         current_model=current_model,
-        confirm_provider="opencode-free",
+        confirm_provider=profile.name,
         confirm_base_url=LOGICAL_BASE_URL,
         confirm_api_key="",
         notes=notes,
     )
     _finish_model(
         selected,
-        "opencode-free",
-        f"Default model set to: {selected} (via {opencode_free.display_name})",
+        profile.name,
+        f"Default model set to: {selected} (via {profile.display_name})",
         base_url=LOGICAL_BASE_URL,
         api_mode="chat_completions",
     )
@@ -212,12 +225,15 @@ class OpenCodeFreeProfile(ProviderProfile):
         try:
             entry = getattr(self, "_native_catalog_cache", {}).get(self._catalog_key())
             for row in (entry[1] if entry else None) or ():
-                if row.get("providerID") == "opencode" and model in (row.get("id"), row.get("qualified_id")):
+                if self._matches_context_model(row, model):
                     context = (row.get("limit") or {}).get("context")
                     return context if type(context) is int and context > 0 else None
         except Exception:  # noqa: BLE001 - a metadata hook must never break a turn
             return None
         return None
+
+    def _matches_context_model(self, row, model):
+        return row.get("providerID") == "opencode" and model in (row.get("id"), row.get("qualified_id"))
 
     def resolve_aux_model(self, *, vision=False):
         # Auxiliary calls send temperature/max_tokens, which this transport
@@ -247,3 +263,65 @@ opencode_free = OpenCodeFreeProfile(
 )
 opencode_free.picker_catalog = opencode_free.picker_models
 register_provider(opencode_free)
+
+
+class OpenCodeCustomProfile(OpenCodeFreeProfile):
+    def create_client(self, **kwargs):
+        if _AS_PACKAGE:
+            from .oc_custom import OpenCodeCustomClient
+        else:
+            from oc_custom import OpenCodeCustomClient
+        return OpenCodeCustomClient(**kwargs)
+
+    def _catalog_key(self):
+        if _AS_PACKAGE:
+            from .oc_custom import CustomConfigError, load_config
+        else:
+            from oc_custom import CustomConfigError, load_config
+        try:
+            fingerprint = load_config().fingerprint
+        except CustomConfigError:
+            fingerprint = "unconfigured"
+        return (*super()._catalog_key(), fingerprint)
+
+    def fetch_models(self, *, api_key=None, base_url=None, timeout=15.0):
+        rows = self._catalog(timeout=timeout)
+        return None if rows is None else [row["qualified_id"] for row in rows if row.get("enabled") is True]
+
+    def picker_models(self, force_refresh=False):
+        rows = self._catalog(refresh=force_refresh)
+        return None if rows is None else [row["qualified_id"] for row in rows if row.get("enabled") is True]
+
+    def _matches_context_model(self, row, model):
+        return model == row.get("qualified_id")
+
+
+def _custom_auth_handler(action, args):
+    if action == "add":
+        if _AS_PACKAGE:
+            from .oc_custom import load_config
+        else:
+            from oc_custom import load_config
+        configuration = load_config()
+        print(f"Custom OpenCode configuration: {configuration.path}")
+    return _auth_handler(action, args)
+
+
+opencode_custom = OpenCodeCustomProfile(
+    name="opencode-custom",
+    aliases=("oc-custom",),
+    display_name="OpenCode Custom (native, may incur costs)",
+    description="Explicit custom OpenCode providers; Hermes controls the agent loop and tool effects",
+    api_mode="chat_completions",
+    auth_type="external_process",
+    auth_handler=_custom_auth_handler,
+    model_setup_flow=_custom_model_setup_flow,
+    env_vars=(),
+    base_url=LOGICAL_BASE_URL,
+    process_command=_launch_command(),
+    fallback_models=(),
+    default_aux_model="",
+    native_reasoning_details_type=NATIVE_CARRIER,
+)
+opencode_custom.picker_catalog = opencode_custom.picker_models
+register_provider(opencode_custom)

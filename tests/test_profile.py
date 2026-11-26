@@ -8,6 +8,73 @@ import unittest
 
 
 class ProfileTests(unittest.TestCase):
+    def test_custom_catalog_and_setup_use_qualified_models(self):
+        script = r'''
+import importlib.util, json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+import oc_binary
+oc_binary.save_path(os.environ["TEST_BINARY"])
+from hermes_cli.plugins_state import save_plugin_setting
+source = Path(os.environ["HERMES_HOME"]) / "custom.jsonc"
+source.write_text(json.dumps({"providers": {"local": {
+    "package": "@opencode/ai/providers/openai-compatible",
+    "models": {"coder": {}},
+}}}))
+save_plugin_setting("oc-free-provider", ("custom_config_path",), str(source))
+import providers
+providers.list_providers()
+spec = importlib.util.spec_from_file_location("custom_profile_test", "__init__.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+p = module.opencode_custom
+assert providers.get_provider_profile("oc-custom") is p
+assert providers.get_provider_profile("opencode-free") is module.opencode_free
+from hermes_cli.models import provider_model_ids, merge_profile_catalog
+from agent.model_metadata import get_model_context_length
+row = {"id": "coder", "providerID": "local", "enabled": True,
+       "providerPackage": "@opencode/ai/providers/openai-compatible",
+       "cost": [], "limit": {"context": 123456}}
+class Client:
+    def list_model_details(self, timeout=0): return [row]
+    def close(self): pass
+with patch.object(p, "create_client", return_value=Client()):
+    assert p.fetch_models() == ["local/coder"]
+    assert provider_model_ids("oc-custom", force_refresh=True) == ["local/coder"]
+    assert merge_profile_catalog("opencode-custom", p, p.fetch_models()) == ["local/coder"]
+    assert p.picker_models(force_refresh=True) == ["local/coder"]
+    assert p.probe_models(base_url=p.base_url)[0] == ["local/coder"]
+    assert get_model_context_length("local/coder", provider="opencode-custom", base_url=p.base_url) == 123456
+    assert p.get_model_context_length("coder") is None
+    assert p.resolve_aux_model() == ""
+    with patch("hermes_cli.model_setup_flows._pick_model_or_prompt", return_value="local/coder"), \
+         patch("hermes_cli.model_setup_flows_common._finish_model") as finish:
+        p.model_setup_flow({}, "local/coder", None)
+        assert finish.call_args.args[:2] == ("local/coder", "opencode-custom")
+with patch.object(module.opencode_free, "create_client", return_value=Client()):
+    assert module.opencode_free.fetch_models() == []
+first_key = p._catalog_key()
+source.write_text(source.read_text().replace('"coder"', '"other"'))
+assert p._catalog_key() != first_key
+source.unlink()
+assert p.fetch_models() is None
+print("CUSTOM_PROFILE_CONSUMERS_OK")
+'''
+        with tempfile.TemporaryDirectory(prefix="oc-custom-profile-", dir=os.environ.get("TMPDIR")) as root:
+            from tests.runtime import helpers
+
+            binary = helpers.installed_binary()
+            if binary is None:
+                self.skipTest("installed official OpenCode binary required")
+            run = subprocess.run(
+                [sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[1],
+                env=dict(os.environ, HERMES_HOME=root, TEST_BINARY=str(binary)),
+                text=True, capture_output=True, timeout=90,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("CUSTOM_PROFILE_CONSUMERS_OK", run.stdout)
+
     def test_real_catalog_consumers_and_profile_isolation(self):
         script = r'''
 import importlib.util, os, sys, time

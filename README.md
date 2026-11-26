@@ -1,5 +1,36 @@
 # oc-free-provider
 
+## Custom OpenCode models
+
+This fork adds an opt-in **`opencode-custom`** provider (alias
+**`oc-custom`**). It reads explicitly declared models from an OpenCode V2
+JSON/JSONC configuration, including local endpoints and paid APIs, and offers
+them in Hermes as `provider/model` IDs. The existing `opencode-free` provider
+retains its free-only policy.
+
+Install this fork with:
+
+```bash
+hermes plugins install twenty2xtone7/hermes-oc-custom-provider --enable
+```
+
+Set `plugins.entries.oc-free-provider.settings.custom_config_path` to the
+absolute path of your OpenCode configuration, then choose **OpenCode Custom**
+in `hermes model`, or run:
+
+```bash
+hermes --provider oc-custom -m local/coder
+```
+
+The first implementation supports OpenAI-compatible **Chat Completions SSE**
+through `@opencode/ai/providers/openai-compatible`. It does not import OpenCode
+OAuth logins or support Responses, Anthropic or Gemini transports.
+See [Custom models](docs/custom-models.md) for complete setup, credentials,
+limitations and verification. The upstream notice below describes the original
+project; this extension does not change its maintenance status.
+
+## Upstream notice
+
 > **Unmaintained — repository remains unarchived; catalog delisting requested.**
 >
 > Development and maintenance have ended. **As of November 22, 2026

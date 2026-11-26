@@ -140,9 +140,9 @@ class BinaryCase(unittest.TestCase):
             encoding="utf-8",
         )
         oc_binary.save_path(known)
-        import yaml
+        from hermes_cli.config import load_config_readonly
 
-        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        config = load_config_readonly()
         self.assertEqual(config["plugins"]["entries"]["other-plugin"]["settings"]["keep"], "me")
         self.assertEqual(
             config["plugins"]["entries"]["oc-free-provider"]["settings"]["binary_path"], str(known)
